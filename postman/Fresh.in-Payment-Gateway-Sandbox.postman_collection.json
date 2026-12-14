@@ -1,0 +1,1223 @@
+{
+  "info": {
+    "_postman_id": "9f8c2a10-4b3e-4c7a-9b81-202612120001",
+    "name": "Fresh.in Payment Gateway Sandbox APIs",
+    "description": "Standalone Postman Collection v2.1 for Fresh.in Backend Payment & Cashfree Sandbox orchestration.\n\n### Database Seed Prerequisites\n- Flyway `V2__seed_core_data.sql` seeds roles (`CUSTOMER`, `ADMIN`), markets (`HYD`, `BLR`, `MUM`, `DEL`, `CHN`), categories, subcategories, and store settings, **but does NOT create users, suppliers, products, or vendor listings**.\n- Before running this collection, ensure your test database has:\n  1. A test admin account (via `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` or existing admin user) for Folder 6.\n  2. At least one active product with an active supplier and an available, stocked vendor listing (`available = true`, `stockQuantity > 0`) in the target market (`HYD` by default).\n\n### Execution Order\n1. **Auth:** Run `1.1 Customer Register` (first run) or `1.2 Customer Login` (subsequent runs) to populate `customer_token`, and `1.3 Admin Login` to populate `admin_token`.\n2. **Prerequisites:** Run `2.1 Browse Products` -> `2.2 Add Item to Cart`, and `2.4 Create Delivery Address` (or `2.5 List Delivery Addresses`) to populate `vendor_listing_id` and `address_id`.\n3. **Order Creation:** Run `3.1 Create Order (UPI)` -> populates `order_id` and `order_amount`.\n4. **Payment Initiation (Pick ONE Mutually Exclusive Alternative per Order):**\n   - **Online (`4.1` UPI or `4.2` CARD):** Requires `PAYMENT_GATEWAY_PROVIDER=CASHFREE`, `PAYMENT_GATEWAY_ENVIRONMENT=SANDBOX`, `PAYMENT_GATEWAY_KEY_ID`, and `PAYMENT_GATEWAY_KEY_SECRET`. Populates `payment_id`, `gateway_order_id`, `payment_session_id`, and `order_amount`.\n   - **Offline (`4.3` COD):** Requires no Cashfree credentials. **Do NOT execute `4.1`, `4.2`, and `4.3` sequentially on the same order** — create a fresh order (`3.1`) when testing another payment method.\n5. **External Hosted Checkout Step:** Use `{{payment_session_id}}` in Cashfree's Sandbox Hosted Checkout JS/Mobile SDK (`mode: \"sandbox\"`). Payment verification (`4.4`, `4.5`, `4.7`) will remain `PENDING` until a real Cashfree Sandbox checkout completes or a properly signed simulated webhook (`5.1`) is processed.\n6. **Verify / Sync Status & History:** Run `4.4 Verify Payment by Path ID` (or `4.5`), `4.6` / `4.7` status checks, and `4.8` / `4.9` payment history.\n7. **Webhook Simulation (Optional, Disposable Test DB Only):** Use `5.1 Cashfree PAYMENT_SUCCESS_WEBHOOK` only on disposable test orders in a controlled test database.\n8. **Admin Audit:** Run `6.1`–`6.5` using `admin_token`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "customer_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "order_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "payment_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gateway_order_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "payment_session_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vendor_listing_id",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "address_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "order_amount",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "webhook_secret_placeholder",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "webhook_timestamp",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "webhook_signature",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication",
+      "description": "Obtain JWT tokens for CUSTOMER and ADMIN roles. Note: `V2__seed_core_data.sql` does not create user accounts; register a test customer via `1.1` (or log in via `1.2`) and ensure an admin user exists (e.g., via `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) before running `1.3`.",
+      "item": [
+        {
+          "name": "1.1 Customer Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer registered (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (res && res.token) {",
+                  "    pm.collectionVariables.set('customer_token', res.token);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('customer_token', res.token);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Sandbox Test Customer\",\n  \"email\": \"sandbox.customer@example.com\",\n  \"mobile\": \"9876543210\",\n  \"password\": \"ReplaceWithTestPass1\",\n  \"preferredMarketCode\": \"HYD\",\n  \"themePreference\": \"LIGHT\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registers a new CUSTOMER user (`RegisterRequestDTO`) and saves `token` into `customer_token`. Expected: `201 Created` (`LoginResponseDTO`). Uses synthetic example values only."
+          }
+        },
+        {
+          "name": "1.2 Customer Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer login succeeded (200)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (res && res.token) {",
+                  "    pm.collectionVariables.set('customer_token', res.token);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('customer_token', res.token);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"emailOrMobile\": \"sandbox.customer@example.com\",\n  \"password\": \"ReplaceWithTestPass1\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in an existing CUSTOMER (`LoginRequestDTO`: `emailOrMobile` or `identifier` or `email`, plus `password`) and saves `token` into `customer_token`. Expected: `200 OK` (`LoginResponseDTO`)."
+          }
+        },
+        {
+          "name": "1.3 Admin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin login succeeded (200)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (res && res.token) {",
+                  "    pm.collectionVariables.set('admin_token', res.token);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('admin_token', res.token);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"emailOrMobile\": \"admin@example.com\",\n  \"password\": \"ReplaceWithAdminPassword\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Logs in an ADMIN account (`LoginRequestDTO`) configured via `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` and saves `token` into `admin_token`. Expected: `200 OK` (`LoginResponseDTO`, `403` for non-admin)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Cart & Address Prerequisites",
+      "description": "Prepare a stocked cart item and saved delivery address (`ROLE_CUSTOMER` required for cart and address endpoints). Prerequisite: `V2__seed_core_data.sql` does not create suppliers, products, or vendor listings — at least one active product with a stocked, available vendor listing (`available = true`, `stockQuantity > 0`) must exist before running `2.1`.",
+      "item": [
+        {
+          "name": "2.1 Browse Products (Extract vendorListingId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Products fetched (200)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "const setVar = (k, v) => {",
+                  "    pm.collectionVariables.set(k, v);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set(k, v);",
+                  "    }",
+                  "};",
+                  "let selectedListingId = null;",
+                  "const res = pm.response.json();",
+                  "if (res && Array.isArray(res.content)) {",
+                  "    for (const product of res.content) {",
+                  "        if (product && product.active !== false && Array.isArray(product.vendors)) {",
+                  "            const eligible = product.vendors.find(v =>",
+                  "                v && Number.isInteger(v.id) && v.id > 0",
+                  "                && v.available === true",
+                  "                && Number(v.stockQuantity) > 0",
+                  "            );",
+                  "            if (eligible) {",
+                  "                selectedListingId = String(eligible.id);",
+                  "                break;",
+                  "            }",
+                  "        }",
+                  "    }",
+                  "}",
+                  "pm.test('Eligible stocked vendor listing found', function () {",
+                  "    pm.expect(selectedListingId, 'No active, available vendor listing with stockQuantity > 0 was found. Seed a supplier, active product, and stocked vendor listing before running cart/order tests.').to.not.be.null;",
+                  "});",
+                  "if (selectedListingId) {",
+                  "    setVar('vendor_listing_id', selectedListingId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/products?page=0&size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Public catalog lookup (`PagedResponseDTO<ProductResponseDTO>`). Inspects all `content[*].vendors[*]` and selects the first listing where `id > 0`, `available === true`, and `stockQuantity > 0` into `vendor_listing_id`. Fails with an actionable message if no stocked listing exists."
+          }
+        },
+        {
+          "name": "2.2 Add Item to Cart",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Cart item added (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vendorListingId\": {{vendor_listing_id}},\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/cart/items",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "cart",
+                "items"
+              ]
+            },
+            "description": "Adds an item to the authenticated customer's cart (`CartItemRequestDTO`: `vendorListingId`, `quantity`). Auth: `ROLE_CUSTOMER`. Expected: `201 Created` (`CartResponseDTO`)."
+          }
+        },
+        {
+          "name": "2.3 Get Cart",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/cart",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "cart"
+              ]
+            },
+            "description": "Inspects current customer cart (`ROLE_CUSTOMER`). Expected: `200 OK` (`CartResponseDTO`)."
+          }
+        },
+        {
+          "name": "2.4 Create Delivery Address",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Address created (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "    const val = String(res.id);",
+                  "    pm.collectionVariables.set('address_id', val);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('address_id', val);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Sandbox Test Customer\",\n  \"mobileNumber\": \"9876543210\",\n  \"houseNo\": \"12-B\",\n  \"streetArea\": \"Madhapur Main Road\",\n  \"city\": \"Hyderabad\",\n  \"state\": \"Telangana\",\n  \"pinCode\": \"500081\",\n  \"instructions\": \"Call on arrival\",\n  \"label\": \"Home\",\n  \"isDefault\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/addresses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "addresses"
+              ]
+            },
+            "description": "Creates a saved delivery address (`AddressRequestDTO`) for `ROLE_CUSTOMER` and saves `id` into `address_id`. Expected: `201 Created` (`AddressResponseDTO`)."
+          }
+        },
+        {
+          "name": "2.5 List Delivery Addresses (Fallback Extract)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Addresses listed (200)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(200);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (Array.isArray(res) && res.length > 0 && res[0].id) {",
+                  "    const val = String(res[0].id);",
+                  "    pm.collectionVariables.set('address_id', val);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('address_id', val);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/addresses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "addresses"
+              ]
+            },
+            "description": "Lists saved addresses (`ROLE_CUSTOMER`) and extracts `res[0].id` into `address_id` if already created."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Order Creation",
+      "description": "Creates a Fresh.in order in `PENDING` state before initiating Cashfree payment.",
+      "item": [
+        {
+          "name": "3.1 Create Order (UPI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Order created or replayed (201 or 200)', function () {",
+                  "    pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "const setVar = (k, v) => {",
+                  "    pm.collectionVariables.set(k, v);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set(k, v);",
+                  "    }",
+                  "};",
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "    setVar('order_id', String(res.id));",
+                  "}",
+                  "if (res && res.totalAmount !== undefined && res.totalAmount !== null) {",
+                  "    setVar('order_amount', String(res.totalAmount));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "Optional idempotency key (1-128 chars matching ^[A-Za-z0-9._:-]{1,128}$)"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"addressId\": {{address_id}},\n  \"couponCode\": null,\n  \"paymentMethod\": \"UPI\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "description": "Places an order (`OrderRequestDTO`: `addressId`, optional `couponCode`, `paymentMethod` in `UPI | CARD | COD | Cash on Delivery`) for `ROLE_CUSTOMER`. Extracts `id` -> `order_id` and `totalAmount` -> `order_amount`. Expected: `201 Created` (`200 OK` on `Idempotency-Key` replay) returning `OrderResponseDTO`."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Payment Initiation, Verification, Status & History",
+      "description": "Customer payment orchestration (`ROLE_CUSTOMER`, order owner required).\n\n**Mutually Exclusive Payment Methods (`4.1`, `4.2`, `4.3`):**\n- **Do NOT execute `4.1` (UPI), `4.2` (CARD), and `4.3` (COD) sequentially against the same `order_id`.**\n- Choose ONE method per order. To test a different payment method, place a separate order (`2.2` -> `3.1`) first.\n- Running `4.3` (COD) switches the order to offline COD and overwrites `payment_id`, which causes `4.4` / `4.5` gateway verification to return `400 Bad Request`.\n\n**Cashfree Sandbox Hosted Checkout Note:** Calls to `POST /api/payments/initiate` for `UPI` (`4.1`) or `CARD` (`4.2`) require Sandbox credentials (`PAYMENT_GATEWAY_PROVIDER=CASHFREE`, `PAYMENT_GATEWAY_ENVIRONMENT=SANDBOX`, `PAYMENT_GATEWAY_KEY_ID`, `PAYMENT_GATEWAY_KEY_SECRET`) configured on the running backend. Once `payment_session_id` is returned, complete customer payment through Cashfree Sandbox Hosted Checkout SDK before verification. Until Hosted Checkout or a properly signed webhook (`5.1`) completes, `4.4` / `4.5` / `4.7` remain `PENDING`.",
+      "item": [
+        {
+          "name": "4.1 Initiate Payment (UPI Alternative - Cashfree Sandbox)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Payment initiated (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});",
+                  "const setVar = (k, v) => {",
+                  "    pm.collectionVariables.set(k, v);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set(k, v);",
+                  "    }",
+                  "};",
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "    setVar('payment_id', String(res.id));",
+                  "}",
+                  "if (res && res.gatewayOrderId) {",
+                  "    setVar('gateway_order_id', res.gatewayOrderId);",
+                  "}",
+                  "if (res && res.paymentSessionId) {",
+                  "    setVar('payment_session_id', res.paymentSessionId);",
+                  "}",
+                  "if (res && res.amount !== undefined && res.amount !== null) {",
+                  "    setVar('order_amount', String(res.amount));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": {{order_id}},\n  \"paymentMethod\": \"UPI\",\n  \"upiApp\": \"GPay\",\n  \"upiId\": null\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/payments/initiate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "initiate"
+              ]
+            },
+            "description": "**Mutually exclusive with `4.2` (CARD) and `4.3` (COD) for a given order.** Create a fresh order (`3.1`) before testing another method.\n\nInitiates or reuses a Cashfree Sandbox UPI payment session (`PaymentRequestDTO`).\n- **Auth:** `ROLE_CUSTOMER` (must own `orderId`).\n- **Required Backend Config:** `PAYMENT_GATEWAY_PROVIDER=CASHFREE`, `PAYMENT_GATEWAY_ENVIRONMENT=SANDBOX`, `PAYMENT_GATEWAY_KEY_ID`, `PAYMENT_GATEWAY_KEY_SECRET` (returns `503` if unset).\n- **Note on `returnUrl`:** `PaymentRequestDTO` accepts an optional `returnUrl` (`<=500` chars), but backend Cashfree order creation uses `CASHFREE_DEFAULT_RETURN_URL` so gateway retry payloads stay identical.\n- **Next Step:** Pass `{{payment_session_id}}` into Cashfree Sandbox Hosted Checkout SDK (`mode: \"sandbox\"`) to complete user checkout; verification stays `PENDING` until Hosted Checkout or a signed webhook (`5.1`) completes.\n- **Expected (`201 Created`):** `PaymentResponseDTO` (`id`, `gatewayOrderId`, `gatewayCfOrderId`, `paymentSessionId`, `sessionExpiresAt`, `status: \"PENDING\"`)."
+          }
+        },
+        {
+          "name": "4.2 Initiate Payment (CARD Alternative - Cashfree Sandbox)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Payment initiated (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});",
+                  "const setVar = (k, v) => {",
+                  "    pm.collectionVariables.set(k, v);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set(k, v);",
+                  "    }",
+                  "};",
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "    setVar('payment_id', String(res.id));",
+                  "}",
+                  "if (res && res.gatewayOrderId) {",
+                  "    setVar('gateway_order_id', res.gatewayOrderId);",
+                  "}",
+                  "if (res && res.paymentSessionId) {",
+                  "    setVar('payment_session_id', res.paymentSessionId);",
+                  "}",
+                  "if (res && res.amount !== undefined && res.amount !== null) {",
+                  "    setVar('order_amount', String(res.amount));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": {{order_id}},\n  \"paymentMethod\": \"CARD\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/payments/initiate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "initiate"
+              ]
+            },
+            "description": "**Mutually exclusive with `4.1` (UPI) and `4.3` (COD) for a given order.** Create a separate order (`3.1`) before testing CARD instead of running this right after `4.1` on the same `order_id`.\n\nInitiates a Cashfree Sandbox Card checkout session (`order_meta.payment_methods = \"cc,dc\"`). Requires actual Sandbox credentials and Cashfree Hosted Checkout SDK integration."
+          }
+        },
+        {
+          "name": "4.3 Initiate Payment (COD Alternative - Offline)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('COD payment initiated (201)', function () {",
+                  "    pm.expect(pm.response.code).to.eql(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "if (res && res.id) {",
+                  "    const val = String(res.id);",
+                  "    pm.collectionVariables.set('payment_id', val);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set('payment_id', val);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": {{order_id}},\n  \"paymentMethod\": \"COD\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/payments/initiate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "initiate"
+              ]
+            },
+            "description": "**Mutually exclusive with `4.1` (UPI) and `4.2` (CARD) for a given order.** Create a separate order (`3.1`) before testing COD, and do **not** run `4.4`/`4.5` verification afterward (COD returns `400 Bad Request` on gateway verify).\n\nCreates/reuses an offline `COD_PENDING` payment without calling Cashfree (`gatewayName = \"OFFLINE_COD\"`; no Cashfree credentials required)."
+          }
+        },
+        {
+          "name": "4.4 Verify Payment by Path ID (Recommended)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/payments/{{payment_id}}/verify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{payment_id}}",
+                "verify"
+              ]
+            },
+            "description": "Triggers authoritative server-side verification against Cashfree Sandbox (`GET /orders/{order_id}` + `GET /orders/{order_id}/payments`). Auth: `ROLE_CUSTOMER`, order owner. No request body required. Expected: `200 OK` (`PaymentResponseDTO` — remains `status: \"PENDING\"` until real Sandbox Hosted Checkout or a signed simulated webhook `5.1` completes). Errors: `400` mismatch/COD verify, `502`/`504` gateway error."
+          }
+        },
+        {
+          "name": "4.5 Verify Payment with JSON Body",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": {{payment_id}},\n  \"gatewayOrderId\": \"{{gateway_order_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/payments/verify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "verify"
+              ]
+            },
+            "description": "Triggers authoritative Cashfree verification using `PaymentVerificationRequestDTO` (`paymentId` required, `gatewayOrderId` optional; client-submitted status cannot spoof verification). Remains `status: \"PENDING\"` until real Sandbox Hosted Checkout or signed simulated webhook (`5.1`) is processed. Expected: `200 OK` (`PaymentResponseDTO`)."
+          }
+        },
+        {
+          "name": "4.6 Get Payment Status (DB Only, sync=false)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/payments/{{payment_id}}/status?sync=false",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{payment_id}}",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "sync",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Retrieves persisted payment status + `attempts[]` without calling Cashfree (`ROLE_CUSTOMER`, owner). Expected: `200 OK` (`PaymentResponseDTO`)."
+          }
+        },
+        {
+          "name": "4.7 Sync Payment Status (Live Gateway, sync=true)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/payments/{{payment_id}}/status?sync=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{payment_id}}",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "sync",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Fetches live payment status from Cashfree Sandbox and reconciles local DB state (`ROLE_CUSTOMER`, owner). Expected: `200 OK` (`PaymentResponseDTO`)."
+          }
+        },
+        {
+          "name": "4.8 Get Payment History for Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/payments/order/{{order_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "order",
+                "{{order_id}}"
+              ]
+            },
+            "description": "Lists customer payment records (`createdAt DESC, id DESC`, incomplete `INITIATING*` reservations hidden) for `order_id` (`ROLE_CUSTOMER`, owner). Expected: `200 OK` (`List<PaymentResponseDTO>`)."
+          }
+        },
+        {
+          "name": "4.9 Get Payment by ID",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customer_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/payments/{{payment_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{payment_id}}"
+              ]
+            },
+            "description": "Fetches a single payment record with `attempts[]` (`ROLE_CUSTOMER`, owner). Expected: `200 OK` (`PaymentResponseDTO`)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Cashfree Webhook Simulation",
+      "description": "Simulates server-to-server webhook delivery to `POST /api/payments/webhooks/cashfree`.\n\n> **Simulation Safety Warning:** This sample `PAYMENT_SUCCESS_WEBHOOK` is a **simulated local backend event** — it can mark the local payment and order as `PAID` / `CONFIRMED`, **does NOT mean Cashfree received money**, and must **ONLY** be used with disposable test orders in a controlled test database. Never use it to simulate or mark a real customer transaction.\n\n### HMAC Signature Generation Rules (`CashfreePaymentGatewayClient.verifyWebhookSignature`)\n1. Concatenate `x-webhook-timestamp` + **exact raw UTF-8 request body** (no whitespace reformatting).\n2. Compute `HMAC-SHA256` using `PAYMENT_GATEWAY_WEBHOOK_SECRET` (or `PAYMENT_GATEWAY_KEY_SECRET` if `PAYMENT_GATEWAY_WEBHOOK_SECRET` is blank).\n3. Base64-encode the raw HMAC digest and send it in `x-webhook-signature`.\n4. Set `webhook_secret_placeholder` in your local Postman environment only during private testing (leave blank in shared/saved files).",
+      "item": [
+        {
+          "name": "5.1 Cashfree PAYMENT_SUCCESS_WEBHOOK (HMAC Signed)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const gatewayOrderId = String(pm.variables.get('gateway_order_id') || '').trim();",
+                  "const rawAmount = pm.variables.get('order_amount');",
+                  "const amountStr = rawAmount === undefined || rawAmount === null ? '' : String(rawAmount).trim();",
+                  "const parsedAmount = Number(amountStr);",
+                  "if (!gatewayOrderId) {",
+                  "    throw new Error('Missing required variable gateway_order_id. Run step 4.1 or 4.2 (online Cashfree payment initiation) before sending this webhook.');",
+                  "}",
+                  "if (!amountStr || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {",
+                  "    throw new Error('Missing or invalid required variable order_amount. Run step 3.1 or 4.1/4.2 first so the webhook JSON payload remains valid.');",
+                  "}",
+                  "const setVar = (k, v) => {",
+                  "    pm.collectionVariables.set(k, v);",
+                  "    if (pm.environment && pm.environment.name) {",
+                  "        pm.environment.set(k, v);",
+                  "    }",
+                  "};",
+                  "const ts = String(Date.now());",
+                  "setVar('webhook_timestamp', ts);",
+                  "const secret = String(pm.variables.get('webhook_secret_placeholder') || '').trim();",
+                  "if (secret) {",
+                  "    const resolvedBody = pm.variables.replaceIn(pm.request.body.raw || '');",
+                  "    const hmac = CryptoJS.HmacSHA256(ts + resolvedBody, secret);",
+                  "    setVar('webhook_signature', CryptoJS.enc.Base64.stringify(hmac));",
+                  "} else {",
+                  "    setVar('webhook_signature', 'SUPPLY_LOCAL_TEST_SECRET_OR_COMPUTE_BASE64_HMAC');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-webhook-timestamp",
+                "value": "{{webhook_timestamp}}"
+              },
+              {
+                "key": "x-webhook-signature",
+                "value": "{{webhook_signature}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"order\": {\n      \"order_id\": \"{{gateway_order_id}}\",\n      \"order_amount\": {{order_amount}},\n      \"order_currency\": \"INR\"\n    },\n    \"payment\": {\n      \"cf_payment_id\": \"cf_pay_{{gateway_order_id}}\",\n      \"payment_status\": \"SUCCESS\",\n      \"payment_amount\": {{order_amount}},\n      \"payment_currency\": \"INR\",\n      \"payment_message\": \"Simulated Sandbox Payment Success\",\n      \"payment_time\": \"2026-12-12T10:30:00Z\",\n      \"bank_reference\": \"UTRSANDBOX001\",\n      \"payment_group\": \"upi\",\n      \"payment_method\": {\n        \"upi\": {\n          \"channel\": \"intent\"\n        }\n      }\n    }\n  },\n  \"type\": \"PAYMENT_SUCCESS_WEBHOOK\",\n  \"event_time\": \"2026-12-12T10:30:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/payments/webhooks/cashfree",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "webhooks",
+                "cashfree"
+              ]
+            },
+            "description": "Public endpoint (`SecurityConfig` permits `POST /api/payments/webhooks/**`), authenticated strictly via `x-webhook-timestamp` + `x-webhook-signature` (`Base64(HMAC_SHA256(timestamp + rawBody, secret))`).\n\n- **Warning:** Simulated local event only (marks local payment/order `PAID`/`CONFIRMED` without Cashfree receiving money); use strictly on disposable test orders in a controlled test database, never on real customer transactions.\n- **Deterministic IDs:** Uses `cf_payment_id = \"cf_pay_{{gateway_order_id}}\"` so distinct orders generate unique attempt IDs, while replaying this request on the same order keeps the same `cf_payment_id` and `eventId` to test `DUPLICATE_IGNORED` deduplication.\n- **Expected:** `200 OK` (`PROCESSED` or `DUPLICATE_IGNORED`), `401 Unauthorized` if signature missing/invalid, `400 Bad Request` on amount/currency mismatch."
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Admin Payment & Webhook Audit",
+      "description": "Admin inspection and reconciliation endpoints (`ROLE_ADMIN`, `Authorization: Bearer {{admin_token}}`). Customer tokens return `403 Forbidden`.",
+      "item": [
+        {
+          "name": "6.1 List Admin Payments (By Order ID)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/payments?orderId={{order_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "orderId",
+                  "value": "{{order_id}}"
+                }
+              ]
+            },
+            "description": "Lists admin payments (`ROLE_ADMIN`). Optional query filters: `status`, `needsReconciliation`, `orderId`. Expected: `200 OK` (`List<PaymentResponseDTO>`)."
+          }
+        },
+        {
+          "name": "6.2 List Reconciliation-Flagged Payments",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/payments?needsReconciliation=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "needsReconciliation",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Filters payments flagged with `needsReconciliation = true` (`ROLE_ADMIN`). Expected: `200 OK` (`List<PaymentResponseDTO>`)."
+          }
+        },
+        {
+          "name": "6.3 Get Admin Payment by ID",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/payments/{{payment_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments",
+                "{{payment_id}}"
+              ]
+            },
+            "description": "Retrieves any payment record by ID (`ROLE_ADMIN`). Expected: `200 OK` (`PaymentResponseDTO`)."
+          }
+        },
+        {
+          "name": "6.4 Get Admin Payments for Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/payments/order/{{order_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments",
+                "order",
+                "{{order_id}}"
+              ]
+            },
+            "description": "Lists all payments (including reservation states) for a given order (`ROLE_ADMIN`). Expected: `200 OK` (`List<PaymentResponseDTO>`)."
+          }
+        },
+        {
+          "name": "6.5 List Cashfree Webhook Audit Events",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/payments/webhooks?gatewayOrderId={{gateway_order_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments",
+                "webhooks"
+              ],
+              "query": [
+                {
+                  "key": "gatewayOrderId",
+                  "value": "{{gateway_order_id}}"
+                }
+              ]
+            },
+            "description": "Inspects persisted `payment_webhook_events` audit logs (`ROLE_ADMIN`). Optional query param: `gatewayOrderId`. Expected: `200 OK` (`List<PaymentWebhookEventResponseDTO>`)."
+          }
+        }
+      ]
+    }
+  ]
+}
